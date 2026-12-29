@@ -203,7 +203,7 @@ async function salesSummary(req, res) {
 async function salesBreakdown(req, res) {
   const period = ["day", "week", "month"].includes(req.query.period) ? req.query.period : "day";
   const { start, end } = req.query;
-  const match = { status: "completed" };
+  const match = { status: "completed", completedAt: { $type: "date" } };
   if (start || end) {
     match.completedAt = {};
     if (start) match.completedAt.$gte = new Date(`${start}T00:00:00.000+03:00`);
