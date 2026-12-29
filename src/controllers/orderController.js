@@ -261,6 +261,7 @@ async function endOrder(req, res) {
   }
 
   order.status = "completed";
+  order.completedAt = new Date();
   await order.save({ validateModifiedOnly: true });
 
   try {
@@ -294,7 +295,7 @@ async function updateOrderStatus(req, res) {
 
   const order = await Order.findByIdAndUpdate(
     orderId,
-    { status },
+    status === "completed" ? { status, completedAt: new Date() } : { status },
     { new: true }
   );
   if (!order) {
