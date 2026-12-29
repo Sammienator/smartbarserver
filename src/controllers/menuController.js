@@ -1,6 +1,7 @@
 const MenuItem = require("../models/MenuItem");
 const { emitStockUpdate } = require("../utils/stockEvents");
 const { getIO } = require("../config/socket");
+const StockAddition = require("../models/StockAddition");
 
 // GET /api/menu
 async function listMenuItems(req, res) {
@@ -22,6 +23,7 @@ async function createMenuItem(req, res) {
     stockQty: stockQty ?? 0,
     description: description || "",
   });
+  if (item.stockQty > 0) await StockAddition.create({ menuItem: item._id, qty: item.stockQty });
   return res.status(201).json(item);
 }
 
@@ -60,6 +62,30 @@ async function restockItem(req, res) {
   const item = await MenuItem.findByIdAndUpdate(id, { $inc: { stockQty: addQty } }, { new: true });
   if (!item) return res.status(404).json({ error: "Menu item not found" });
 
+  await StockAddition.create({ menuItem: item._id, qty: Number(addQty) });
+  emitStockUpdate(item);
+  return res.json(item);
+}
+
+// PATCH /api/menu/:id/adjust  body: { type: "remove" | "count", qty, reason }
+async function adjustStock(req, res) {
+  const { type, reason } = req.body;
+  const qty = Number(req.body.qty);
+  const valid = Number.isInteger(qty) && (type === "count" ? qty >= 0 : type === "remove" && qty > 0);
+  if (!valid || !reason?.trim()) {
+    return res.status(400).json({ error: "A whole-number quantity and a reason are required" });
+  }
+
+  // Returns the item as it was BEFORE the change, so the difference is exact.
+  const filter = { _id: req.params.id };
+  if (type === "remove") filter.stockQty = { $gte: qty };
+  const update = type === "count" ? { $set: { stockQty: qty } } : { $inc: { stockQty: -qty } };
+  const before = await MenuItem.findOneAndUpdate(filter, update);
+  if (!before) return res.status(400).json({ error: "Item not found, or not enough stock to remove" });
+
+  const change = type === "count" ? qty - before.stockQty : -qty;
+  await StockAddition.create({ menuItem: before._id, qty: change, reason: reason.trim() });
+  const item = await MenuItem.findById(before._id);
   emitStockUpdate(item);
   return res.json(item);
 }
@@ -78,4 +104,4 @@ async function deleteMenuItem(req, res) {
   return res.json({ deleted: true, id: item._id });
 }
 
-module.exports = { listMenuItems, createMenuItem, updateMenuItem, restockItem, deleteMenuItem };
+module.exports = { listMenuItems, createMenuItem, updateMenuItem, restockItem, adjustStock, deleteMenuItem };
