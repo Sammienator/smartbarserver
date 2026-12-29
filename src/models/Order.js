@@ -31,6 +31,8 @@ const orderSchema = new mongoose.Schema(
           enum: ["food", "drink"],
           required: true,
         },
+        prepared: { type: Boolean, default: false },
+        preparedAt: Date,
       },
     ],
     totalAmount: {
@@ -44,6 +46,7 @@ const orderSchema = new mongoose.Schema(
       unique: true,
       index: true,
     },
+    completedAt: { type: Date, index: true },
     // Payment info
     paymentMethod: {
       type: String,
