@@ -121,8 +121,8 @@ async function orderHistory(req, res) {
   const { start, end } = req.query;
   if (start || end) {
     match.completedAt = {};
-    if (start) match.completedAt.$gte = new Date(start);
-    if (end) match.completedAt.$lte = new Date(end);
+    if (start) match.completedAt.$gte = new Date(`${start}T00:00:00.000+03:00`);
+    if (end) match.completedAt.$lte = new Date(`${end}T23:59:59.999+03:00`);
   }
   const limit = Number(req.query.limit) || 200;
 
@@ -206,8 +206,8 @@ async function salesBreakdown(req, res) {
   const match = { status: "completed" };
   if (start || end) {
     match.completedAt = {};
-    if (start) match.completedAt.$gte = new Date(start);
-    if (end) match.completedAt.$lte = new Date(end);
+    if (start) match.completedAt.$gte = new Date(`${start}T00:00:00.000+03:00`);
+    if (end) match.completedAt.$lte = new Date(`${end}T23:59:59.999+03:00`);
   }
 
   let groupId;
