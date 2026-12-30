@@ -2,6 +2,11 @@ const MenuItem = require("../models/MenuItem");
 const Order = require("../models/Order");
 const StockAddition = require("../models/StockAddition");
 
+const LABELS = {
+  new: "New item", restock: "Restock", breakage: "Breakage",
+  customer_return: "Customer return", supplier_return: "Return to supplier", count: "Count correction",
+};
+
 // GET /api/admin/stock-report?start=YYYY-MM-DD&end=YYYY-MM-DD (Kenyan time)
 async function stockReport(req, res) {
   const today = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
@@ -13,46 +18,56 @@ async function stockReport(req, res) {
     return res.status(400).json({ error: "Invalid date range" });
   }
 
-  // Stock leaves when an order is placed, so everything since `from` is needed.
-  const [items, orders, additions, first] = await Promise.all([
+  const [menu, orders, moves, first] = await Promise.all([
     MenuItem.find().sort({ category: 1, name: 1 }),
     Order.find({ createdAt: { $gte: from } }),
     StockAddition.find({ at: { $gte: from } }),
     StockAddition.findOne().sort({ at: 1 }),
   ]);
 
-  const rows = new Map();
-  const blank = (name) => ({ name, added: 0, adjusted: 0, sold: 0, unsold: 0, cash: 0, addedAfter: 0, outAfter: 0, current: null });
-  for (const i of items) rows.set(String(i._id), { ...blank(i.name), current: i.stockQty });
+  // Every stock change since `from`, grouped by item.
+  const events = new Map(menu.map((m) => [String(m._id), []]));
+  const names = new Map(menu.map((m) => [String(m._id), m.name]));
   const cash = { total: 0, mpesa: 0, card: 0 };
-
-  for (const a of additions) {
-    const r = rows.get(String(a.menuItem));
-    if (r) r[a.at > to ? "addedAfter" : a.reason ? "adjusted" : "added"] += a.qty;
+  for (const m of moves) {
+    const label = LABELS[m.type] || (m.reason ? "Adjustment" : "Stock added");
+    events.get(String(m.menuItem))?.push({ at: m.at, type: label, change: m.qty, note: m.reason || "" });
   }
   for (const o of orders) {
+    const type = o.status === "completed" ? "Sale" : o.status === "cancelled" ? "Cancelled order" : "Open order";
     for (const i of o.items) {
       const id = String(i.menuItem);
-      if (!rows.has(id)) rows.set(id, blank(i.name)); // item since deleted
-      const r = rows.get(id);
-      if (o.createdAt > to) r.outAfter += i.quantity;
-      else if (o.status === "completed") {
+      if (!events.has(id)) events.set(id, []); // item since deleted
+      if (!names.has(id)) names.set(id, `${i.name} (deleted)`);
+      events.get(id).push({ at: o.createdAt, type, change: -i.quantity, note: "" });
+      if (o.status === "completed" && o.createdAt <= to) {
         const value = i.price * i.quantity;
-        r.sold += i.quantity;
-        r.cash += value;
         cash.total += value;
         cash[o.paymentMethod] = (cash[o.paymentMethod] || 0) + value;
-      } else r.unsold += i.quantity; // open or cancelled
+      }
     }
   }
 
-  const result = [...rows.values()].map(({ current, addedAfter, outAfter, ...r }) => {
-    const closing = current === null ? null : current - addedAfter + outAfter;
-    const opening = closing === null ? null : closing + r.sold + r.unsold - r.added - r.adjusted;
-    return { ...r, opening, closing };
-  });
+  const stock = new Map(menu.map((m) => [String(m._id), m.stockQty]));
+  const items = [];
+  for (const [id, list] of events) {
+    if (!list.some((e) => e.at <= to)) continue;
+    // Work back from today's stock. Unknown for deleted items.
+    const forward = stock.has(id) ? stock.get(id) - list.reduce((sum, e) => sum + e.change, 0) : null;
+    let balance = forward;
+    const lines = list
+      .filter((e) => e.at <= to)
+      .sort((a, b) => a.at - b.at)
+      .map((e) => ({ ...e, balance: balance === null ? null : (balance += e.change) }));
+    items.push({ name: names.get(id), forward, lines });
+  }
 
-  return res.json({ start, end, trackingSince: first?.at || null, cash, rows: result });
+  const current = menu
+    .filter((m) => m.stockQty > 0)
+    .map((m) => ({ name: m.name, qty: m.stockQty, price: m.price, value: m.stockQty * m.price }));
+  const totals = current.reduce((t, r) => ({ qty: t.qty + r.qty, value: t.value + r.value }), { qty: 0, value: 0 });
+
+  return res.json({ start, end, trackingSince: first?.at || null, cash, items, current, totals });
 }
 
 module.exports = { stockReport };
