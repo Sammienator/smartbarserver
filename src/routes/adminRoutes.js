@@ -11,6 +11,7 @@ const {
   salesBreakdown,
 } = require("../controllers/adminController");
 
+router.get("/stock-report", asyncHandler(require("../controllers/stockReportController").stockReport));
 router.get("/delivery-times", asyncHandler(deliveryTimes));
 router.get("/best-sellers", asyncHandler(bestSellers));
 router.get("/low-stock", asyncHandler(lowStock));
